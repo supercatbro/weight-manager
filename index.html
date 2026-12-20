@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f2">
+  <meta name="description" content="简单记录体重、设置目标并查看变化。数据只保存在本机浏览器。">
+  <link rel="manifest" href="manifest.json">
+  <title>我的体重记录</title>
+  <style>
+    :root { color-scheme: light; --ink:#23352d; --muted:#75847b; --green:#39745b; --pale:#eaf1e9; --line:#e4e9e3; --paper:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f6f7f2; color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+    main { width:min(100% - 28px,560px); margin:0 auto; padding:24px 0 42px; }
+    header { padding:8px 2px 20px; }
+    h1 { font-size:26px; line-height:1.2; margin:0 0 6px; }
+    .intro,.hint,.empty { color:var(--muted); font-size:14px; }
+    .card { background:var(--paper); border:1px solid var(--line); border-radius:18px; padding:20px; margin:0 0 14px; box-shadow:0 4px 18px #253c2b08; }
+    h2 { font-size:17px; margin:0 0 15px; }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    label { display:block; font-size:13px; font-weight:650; margin-bottom:6px; }
+    input { width:100%; min-height:46px; border:1px solid #d8e0d8; border-radius:11px; padding:10px 12px; font:inherit; color:var(--ink); background:white; }
+    input:focus { outline:3px solid #39745b30; border-color:var(--green); }
+    button { border:0; border-radius:11px; min-height:46px; padding:10px 16px; font:inherit; font-weight:700; cursor:pointer; }
+    .primary { width:100%; margin-top:14px; color:white; background:var(--green); }
+    .secondary { color:var(--green); background:var(--pale); }
+    .goal-row { display:flex; gap:10px; align-items:end; }
+    .goal-row label { flex:1; }
+    .goal-row button { min-width:95px; }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:8px; }
+    .stat { border-radius:13px; padding:12px; background:#f7f9f6; }
+    .stat span { display:block; color:var(--muted); font-size:12px; }
+    .stat strong { font-size:20px; }
+    .chart-wrap { width:100%; overflow:hidden; }
+    svg { display:block; width:100%; height:180px; }
+    .chart-empty { height:130px; display:grid; place-items:center; }
+    .records { list-style:none; margin:0; padding:0; }
+    .record { display:flex; justify-content:space-between; align-items:center; gap:12px; border-top:1px solid var(--line); padding:12px 0; }
+    .record:first-child { border-top:0; padding-top:0; }
+    .record time { color:var(--muted); font-size:14px; }
+    .record strong { margin-right:12px; }
+    .delete { min-height:36px; padding:6px 10px; color:#8d4942; background:#fbefed; font-size:13px; }
+    .note { font-size:12px; color:var(--muted); text-align:center; padding:4px 10px; }
+    @media (max-width:380px) { .fields { grid-template-columns:1fr; } .card { padding:16px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>我的体重记录</h1>
+      <div class="intro">慢慢记录，看看自己的变化。</div>
+    </header>
+
+    <section class="card" aria-labelledby="record-title">
+      <h2 id="record-title">记一笔体重</h2>
+      <form id="record-form">
+        <div class="fields">
+          <div><label for="weight">体重（公斤）</label><input id="weight" name="weight" type="number" min="1" max="500" step="0.1" inputmode="decimal" placeholder="例如 65.2" required></div>
+          <div><label for="date">日期</label><input id="date" name="date" type="date" required></div>
+        </div>
+        <button class="primary" type="submit">保存记录</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="goal-title">
+      <h2 id="goal-title">我的目标体重</h2>
+      <form id="goal-form" class="goal-row">
+        <label for="goal">目标（公斤）<input id="goal" type="number" min="1" max="500" step="0.1" inputmode="decimal" placeholder="例如 60"></label>
+        <button class="secondary" type="submit">保存目标</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="trend-title">
+      <h2 id="trend-title">体重变化</h2>
+      <div class="stats">
+        <div class="stat"><span>最近体重</span><strong id="latest">—</strong></div>
+        <div class="stat"><span>目标体重</span><strong id="goal-stat">还没设置</strong></div>
+      </div>
+      <div id="chart" class="chart-wrap" role="img" aria-label="体重变化曲线"></div>
+      <div id="chart-empty" class="chart-empty empty">记录两次或更多体重后，会显示变化曲线。</div>
+    </section>
+
+    <section class="card" aria-labelledby="history-title">
+      <h2 id="history-title">记录</h2>
+      <ul id="records" class="records"></ul>
+      <div id="records-empty" class="empty">还没有记录，填入今天的体重开始吧。</div>
+    </section>
+    <p class="note">你的记录只保存在这台设备的浏览器中，不会上传。清除浏览器数据可能会删除记录。</p>
+  </main>
+  <script>
+    const STORAGE_KEY = 'weight-manager-v1';
+    const dateInput = document.querySelector('#date');
+    const weightInput = document.querySelector('#weight');
+    const goalInput = document.querySelector('#goal');
+    let state = loadState();
+
+    function loadState() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        const records = Array.isArray(saved.records) ? saved.records.filter(item => item && /^\\d{4}-\\d{2}-\\d{2}$/.test(item.date) && Number.isFinite(item.weight) && item.weight > 0) : [];
+        return { records, goal: Number.isFinite(saved.goal) && saved.goal > 0 ? saved.goal : null };
+      } catch (error) {
+        console.error('读取本机记录失败', error);
+        alert('读取记录时出错。请检查浏览器存储设置后重试。');
+        return { records: [], goal: null };
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        return true;
+      } catch (error) {
+        console.error('保存本机记录失败', error);
+        alert('保存失败，可能是手机存储空间不足或浏览器限制了保存。请稍后重试。');
+        return false;
+      }
+    }
+
+    function localToday() {
+      const now = new Date();
+      const offset = now.getTimezoneOffset() * 60000;
+      return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+    }
+
+    function renderChart(sorted) {
+      const chart = document.querySelector('#chart');
+      const empty = document.querySelector('#chart-empty');
+      chart.replaceChildren();
+      if (sorted.length < 2) { empty.hidden = false; return; }
+      empty.hidden = true;
+      const width = 480, height = 180, pad = { top: 18, right: 18, bottom: 30, left: 18 };
+      const values = sorted.map(item => item.weight);
+      if (state.goal !== null) values.push(state.goal);
+      const low = Math.min(...values), high = Math.max(...values);
+      const range = Math.max(high - low, 1);
+      const x = index => pad.left + index * (width - pad.left - pad.right) / (sorted.length - 1);
+      const y = value => pad.top + (high - value) * (height - pad.top - pad.bottom) / range;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      svg.setAttribute('role', 'presentation');
+      if (state.goal !== null) {
+        const line = document.createElementNS(svg.namespaceURI, 'line');
+        line.setAttribute('x1', pad.left); line.setAttribute('x2', width - pad.right);
+        line.setAttribute('y1', y(state.goal)); line.setAttribute('y2', y(state.goal));
+        line.setAttribute('stroke', '#d2a75a'); line.setAttribute('stroke-dasharray', '5 5');
+        svg.append(line);
+      }
+      const path = document.createElementNS(svg.namespaceURI, 'polyline');
+      path.setAttribute('points', sorted.map((item, index) => `${x(index)},${y(item.weight)}`).join(' '));
+      path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#39745b');
+      path.setAttribute('stroke-width', '4'); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+      svg.append(path);
+      sorted.forEach((item, index) => {
+        const dot = document.createElementNS(svg.namespaceURI, 'circle');
+        dot.setAttribute('cx', x(index)); dot.setAttribute('cy', y(item.weight)); dot.setAttribute('r', '5'); dot.setAttribute('fill', '#39745b');
+        const title = document.createElementNS(svg.namespaceURI, 'title'); title.textContent = `${item.date}：${item.weight}公斤`;
+        dot.append(title); svg.append(dot);
+      });
+      const start = document.createElementNS(svg.namespaceURI, 'text');
+      start.setAttribute('x', pad.left); start.setAttribute('y', height - 5); start.setAttribute('fill', '#75847b'); start.setAttribute('font-size', '12');
+      start.textContent = sorted[0].date.slice(5);
+      const end = document.createElementNS(svg.namespaceURI, 'text');
+      end.setAttribute('x', width - pad.right); end.setAttribute('y', height - 5); end.setAttribute('text-anchor', 'end'); end.setAttribute('fill', '#75847b'); end.setAttribute('font-size', '12');
+      end.textContent = sorted[sorted.length - 1].date.slice(5);
+      svg.append(start, end); chart.append(svg);
+    }
+
+    function render() {
+      const sorted = [...state.records].sort((a, b) => a.date.localeCompare(b.date));
+      const latest = sorted[sorted.length - 1];
+      document.querySelector('#latest').textContent = latest ? `${latest.weight.toFixed(1)} 公斤` : '—';
+      document.querySelector('#goal-stat').textContent = state.goal ? `${state.goal.toFixed(1)} 公斤` : '还没设置';
+      goalInput.value = state.goal ?? '';
+      const list = document.querySelector('#records');
+      list.replaceChildren();
+      document.querySelector('#records-empty').hidden = sorted.length > 0;
+      [...sorted].reverse().forEach(item => {
+        const li = document.createElement('li'); li.className = 'record';
+        const details = document.createElement('div');
+        const strong = document.createElement('strong'); strong.textContent = `${item.weight.toFixed(1)} 公斤`;
+        const time = document.createElement('time'); time.dateTime = item.date; time.textContent = item.date;
+        details.append(strong, time);
+        const button = document.createElement('button'); button.className = 'delete'; button.type = 'button'; button.textContent = '删除';
+        button.setAttribute('aria-label', `删除 ${item.date} 的记录`);
+        button.addEventListener('click', () => {
+          if (!confirm(`要删除 ${item.date} 的记录吗？`)) return;
+          state.records = state.records.filter(record => record.date !== item.date);
+          if (saveState()) render();
+        });
+        li.append(details, button); list.append(li);
+      });
+      renderChart(sorted);
+    }
+
+    dateInput.value = localToday();
+    document.querySelector('#record-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const weight = Number(weightInput.value);
+      const date = dateInput.value;
+      if (!Number.isFinite(weight) || weight < 1 || weight > 500 || !date) {
+        alert('请填写有效的体重（1 到 500 公斤）和日期。'); return;
+      }
+      const previous = state.records;
+      state.records = [...state.records.filter(item => item.date !== date), { date, weight: Math.round(weight * 10) / 10 }];
+      if (saveState()) { weightInput.value = ''; render(); }
+      else state.records = previous;
+    });
+    document.querySelector('#goal-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const value = Number(goalInput.value);
+      if (!Number.isFinite(value) || value < 1 || value > 500) { alert('请输入 1 到 500 公斤之间的目标体重。'); return; }
+      const previous = state.goal;
+      state.goal = Math.round(value * 10) / 10;
+      if (saveState()) render(); else state.goal = previous;
+    });
+    render();
+  </script>
+</body>
+</html>
